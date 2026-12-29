@@ -1,0 +1,5 @@
+{
+  "include": ["wordpress", "nginx", "php"],
+  "exclude": ["shopify", "drupal"],
+  "versions": { "wordpress": "6.8.1", "nginx": "1.27.0", "php": "8.3.1" }
+}

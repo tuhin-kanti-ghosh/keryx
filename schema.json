@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opensource.org/licenses/MIT",
+  "title": "Keryx fingerprint database",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["id", "name", "categories"],
+    "properties": {
+      "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+      "name": { "type": "string", "minLength": 1 },
+      "categories": {
+        "type": "array",
+        "items": { "type": "string" },
+        "minItems": 1
+      },
+      "website": { "type": "string" },
+      "docsUrl": { "type": "string" },
+      "rules": {
+        "type": "object",
+        "properties": {
+          "headers": { "type": "array", "items": { "type": "object", "required": ["name", "pattern", "confidence"] } },
+          "meta": { "type": "array", "items": { "type": "object", "required": ["pattern", "confidence"] } },
+          "scriptSrc": { "type": "array", "items": { "type": "object", "required": ["pattern", "confidence"] } },
+          "css": { "type": "array", "items": { "type": "object", "required": ["pattern", "confidence"] } },
+          "pageUrl": { "type": "array", "items": { "type": "object", "required": ["pattern", "confidence"] } },
+          "cookies": { "type": "array", "items": { "type": "object", "required": ["name", "confidence"] } },
+          "dom": { "type": "array", "items": { "type": "object", "required": ["selector", "confidence"] } },
+          "globals": { "type": "array", "items": { "type": "object", "required": ["name", "confidence"] } }
+        }
+      },
+      "implies": { "type": "array", "items": { "type": "string" } },
+      "requires": { "type": "array", "items": { "type": "string" } },
+      "excludes": { "type": "array", "items": { "type": "string" } },
+      "provenance": {
+        "type": "object",
+        "properties": {
+          "author": { "type": "string" },
+          "license": { "type": "string" },
+          "sources": { "type": "array", "items": { "type": "string" } },
+          "notes": { "type": "string" }
+        }
+      }
+    }
+  }
+}

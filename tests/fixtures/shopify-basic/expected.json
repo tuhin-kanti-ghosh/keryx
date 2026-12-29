@@ -1,0 +1,4 @@
+{
+  "include": ["shopify"],
+  "exclude": ["wordpress", "woocommerce"]
+}

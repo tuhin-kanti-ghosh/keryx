@@ -1,0 +1,17 @@
+{
+  "url": "https://example.com/",
+  "observedAt": "2026-01-01T00:00:00.000Z",
+  "partial": false,
+  "capsHit": [],
+  "headers": [
+    { "name": "server", "value": "nginx/1.27.0" },
+    { "name": "x-powered-by", "value": "PHP/8.3.1" }
+  ],
+  "meta": [{ "name": "generator", "content": "WordPress 6.8.1" }],
+  "scriptUrls": ["https://example.com/wp-content/themes/example/main.js"],
+  "linkUrls": [],
+  "resourceUrls": [],
+  "domMatches": [],
+  "globals": [],
+  "cookieNames": ["wordpress_logged_in_abc123"]
+}

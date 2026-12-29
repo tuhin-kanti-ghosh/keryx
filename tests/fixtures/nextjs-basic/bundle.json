@@ -1,0 +1,14 @@
+{
+  "url": "https://example.com/app",
+  "observedAt": "2026-01-01T00:00:00.000Z",
+  "partial": false,
+  "capsHit": [],
+  "headers": [],
+  "meta": [],
+  "scriptUrls": ["https://example.com/_next/static/chunks/main.js"],
+  "linkUrls": [],
+  "resourceUrls": [],
+  "domMatches": [{ "selector": "script#__NEXT_DATA__", "tag": "script", "id": "__NEXT_DATA__", "classes": [] }],
+  "globals": [{ "name": "__NEXT_DATA__", "type": "object" }],
+  "cookieNames": []
+}

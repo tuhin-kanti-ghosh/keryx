@@ -1,0 +1,4 @@
+{
+  "include": ["nextjs", "react"],
+  "exclude": ["vue", "angular"]
+}

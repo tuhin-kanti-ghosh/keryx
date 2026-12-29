@@ -1,0 +1,14 @@
+{
+  "url": "https://example-shop.example/",
+  "observedAt": "2026-01-01T00:00:00.000Z",
+  "partial": true,
+  "capsHit": [],
+  "headers": [],
+  "meta": [],
+  "scriptUrls": ["https://cdn.shopify.com/s/files/1/0000/theme.js"],
+  "linkUrls": [],
+  "resourceUrls": [],
+  "domMatches": [],
+  "globals": [{ "name": "Shopify", "type": "object" }],
+  "cookieNames": ["_shopify_y", "_shopify_s"]
+}

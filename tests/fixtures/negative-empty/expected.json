@@ -1,0 +1,4 @@
+{
+  "include": [],
+  "exclude": ["wordpress", "react", "shopify", "nginx"]
+}

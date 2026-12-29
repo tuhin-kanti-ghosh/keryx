@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Keryx",
+  "short_name": "Keryx",
+  "version": "0.1.0",
+  "description": "Fast, privacy-first, open-source web technology detector. Local only, no telemetry.",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "activeTab", "scripting", "tabs"],
+  "optional_permissions": ["cookies", "webRequest"],
+  "optional_host_permissions": ["*://*/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Keryx — technology detector"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["probe-main.js"],
+      "matches": ["*://*/*"]
+    }
+  ]
+}
