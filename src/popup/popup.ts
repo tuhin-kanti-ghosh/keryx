@@ -70,16 +70,27 @@ async function saveLocalRecord(rec: TabRecord): Promise<void> {
   }
 }
 
+function pickRecord(a: TabRecord | null, b: TabRecord | null): TabRecord | null {
+  if (!a) return b;
+  if (!b) return a;
+  if (b.detections.length !== a.detections.length) return b.detections.length > a.detections.length ? b : a;
+  if (a.partial !== b.partial) return b.partial ? a : b;
+  return b.detectedAt >= a.detectedAt ? b : a;
+}
+
 async function getRecord(tabId: number, url: string): Promise<TabRecord | null> {
   const key = stripUrlSecrets(url);
-  const local = (await readLocalRecords())[key];
-  if (local) return local;
+  const local = (await readLocalRecords())[key] ?? null;
+  let remote: TabRecord | null = null;
   try {
     const res = await extCall<any>('runtime.sendMessage', { type: MSG.getTab, tabId });
-    return res?.record ?? null;
+    remote = res?.record ?? null;
   } catch {
-    return null;
+    /* background unavailable: local record still renders */
   }
+  const chosen = pickRecord(local, remote);
+  if (chosen && chosen !== local) void saveLocalRecord(chosen);
+  return chosen;
 }
 
 function render(rec: TabRecord | null) {
@@ -95,7 +106,9 @@ function render(rec: TabRecord | null) {
   statusEl.textContent = `${rec.url} — ${new Date(rec.detectedAt).toLocaleTimeString()}`;
   if (!rec.detections.length) {
     const li = document.createElement('li');
-    li.textContent = 'No technologies detected from available evidence.';
+    li.textContent = rec.partial
+      ? 'No technologies detected from available evidence. Enable auto-detect for headers & cookies.'
+      : 'No technologies in the built-in database matched this page.';
     listEl.appendChild(li);
     return;
   }
@@ -177,27 +190,23 @@ async function detectLocally(tabId: number): Promise<TabRecord> {
     suppressed,
   };
   await saveLocalRecord(rec);
-  // Fire-and-forget: background merges headers/cookies and may produce a
-  // richer record; popup polls briefly and upgrades if it appears.
-  void extCall('runtime.sendMessage', { type: MSG.bundle, bundle }).catch(() => undefined);
-  return rec;
-}
-
-async function pollForBackgroundRecord(tabId: number, afterAt: string, tries = 4) {
-  for (let i = 0; i < tries; i++) {
-    await new Promise((r) => setTimeout(r, 400));
-    try {
-      const res = await extCall<any>('runtime.sendMessage', { type: MSG.getTab, tabId });
-      const rec = res?.record as TabRecord | undefined;
-      if (rec && rec.detectedAt > afterAt && rec.detections.length >= (current?.detections.length ?? 0)) {
-        await saveLocalRecord(rec);
-        render(rec);
-        return;
+  // Background merges response headers + cookie names and returns the
+  // upgraded record in the same round-trip (tabId is explicit: a popup
+  // message has no sender.tab). Local record remains the offline fallback.
+  let finalRec = rec;
+  try {
+    const res = await extCall<any>('runtime.sendMessage', { type: MSG.bundle, tabId, bundle });
+    if (res?.record) {
+      const merged = pickRecord(rec, res.record as TabRecord);
+      if (merged) {
+        finalRec = merged;
+        await saveLocalRecord(finalRec);
       }
-    } catch {
-      return;
     }
+  } catch {
+    /* background unavailable: keep local DOM-only record */
   }
+  return finalRec;
 }
 
 detectBtn.addEventListener('click', async () => {
@@ -207,13 +216,36 @@ detectBtn.addEventListener('click', async () => {
   try {
     const rec = await detectLocally(activeTabId);
     render(rec);
-    void pollForBackgroundRecord(activeTabId, rec.detectedAt);
   } catch (e) {
     statusEl.textContent = `Could not detect on this page: ${e instanceof Error ? e.message : String(e)}`;
   } finally {
     detectBtn.disabled = false;
   }
 });
+
+async function refreshAutoState() {
+  enableBtn.hidden = false;
+  let hasHost = false;
+  try {
+    hasHost = !!(await extCall<boolean>('permissions.contains', { origins: ['*://*/*'] }));
+  } catch {
+    /* permissions API unavailable */
+  }
+  if (!hasHost) {
+    enableBtn.textContent = 'Enable Auto-Detect';
+    enableBtn.disabled = false;
+    return;
+  }
+  let ok = false;
+  try {
+    const r = await extCall<any>('runtime.sendMessage', { type: MSG.registerAuto });
+    ok = !!r?.ok;
+  } catch {
+    /* SW waking/failed: permission alone is still enough for headers */
+  }
+  enableBtn.textContent = ok ? 'Auto-detect is on' : 'Enable Auto-Detect';
+  enableBtn.disabled = ok;
+}
 
 enableBtn.addEventListener('click', async () => {
   enableBtn.disabled = true;
@@ -224,14 +256,14 @@ enableBtn.addEventListener('click', async () => {
     });
     if (granted) {
       await extCall('runtime.sendMessage', { type: MSG.registerAuto }).catch(() => undefined);
+      await refreshAutoState();
       statusEl.textContent = 'Auto-detect enabled for sites you visit.';
-      enableBtn.hidden = true;
     } else {
       statusEl.textContent = 'Permission denied — manual detection still works.';
+      enableBtn.disabled = false;
     }
   } catch (e) {
     statusEl.textContent = `Could not request permission: ${e instanceof Error ? e.message : String(e)}`;
-  } finally {
     enableBtn.disabled = false;
   }
 });
@@ -279,12 +311,7 @@ void (async () => {
   }
   activeTabId = tab.id;
   activeUrl = tab.url;
-  try {
-    const hasHost = await extCall<boolean>('permissions.contains', { origins: ['*://*/*'] });
-    enableBtn.hidden = !!hasHost;
-  } catch {
-    enableBtn.hidden = false;
-  }
+  void refreshAutoState();
   render(await getRecord(activeTabId, activeUrl));
   void ext;
 })();

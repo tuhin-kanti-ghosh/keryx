@@ -73,8 +73,9 @@ try {
   // The real action-popup click grants activeTab; opening popup.html in a
   // tab does not. Grant host access the same way a user would: popup button.
   const enableVisible = await popup.locator('#enable-auto').isVisible().catch(() => false);
-  console.log(`enable-auto visible: ${enableVisible}`);
-  if (enableVisible) {
+  const enableDisabled = await popup.locator('#enable-auto').isDisabled().catch(() => false);
+  console.log(`enable-auto visible: ${enableVisible}, disabled: ${enableDisabled}`);
+  if (enableVisible && !enableDisabled) {
     await popup.click('#enable-auto');
     await popup.waitForTimeout(1500);
     console.log('status after enable:', await popup.locator('#status').innerText());
@@ -86,6 +87,12 @@ try {
       ),
   );
   console.log('host permission granted:', permissionState);
+  await popup.waitForTimeout(500);
+  const autoLabel = await popup.locator('#enable-auto').innerText();
+  const autoVisibleNow = await popup.locator('#enable-auto').isVisible();
+  const autoOk = autoVisibleNow && /auto-detect is on/i.test(autoLabel);
+  console.log(`${autoOk ? 'PASS' : 'FAIL'}  auto-detect control visible and reports on state ("${autoLabel}")`);
+  if (!autoOk) failed = true;
   await popup.click('#detect');
   console.log('status after detect click:', await popup.locator('#status').innerText());
 
@@ -121,6 +128,16 @@ try {
   const persistOk = !!persisted && Object.keys(persisted).length > 0;
   console.log(`${persistOk ? 'PASS' : 'FAIL'}  bundles persisted to session storage`);
   if (!persistOk) failed = true;
+
+  // Popup self-read: reopen popup page; it must render the stored record
+  // from local storage (keyed by URL) without needing the background SW.
+  await popup.reload();
+  await popup.waitForSelector('#detect:not([disabled])', { timeout: 15000 }).catch(() => undefined);
+  await popup.waitForTimeout(800);
+  const reread = await popup.locator('#list').innerText().catch(() => '');
+  const rereadOk = reread.includes('WordPress');
+  console.log(`${rereadOk ? 'PASS' : 'FAIL'}  popup re-renders stored record on open (no SW round-trip)`);
+  if (!rereadOk) failed = true;
 
   if (failed) process.exitCode = 1;
   else console.log('E2E SMOKE PASS');

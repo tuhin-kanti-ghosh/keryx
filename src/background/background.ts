@@ -14,10 +14,10 @@ interface HistoryRecord {
   detections: TabRecord['detections'];
 }
 
+const HEADERS_KEY = 'keryx:headers:v1';
 const headersByTab = new Map<number, { url: string; headers: HeaderSignal[]; ts: number }>();
 const bundlesByTab = new Map<number, SignalBundle>();
 const recordsByTab = new Map<number, TabRecord>();
-const timers = new Map<number, ReturnType<typeof setTimeout>>();
 
 let indexPromise: Promise<EngineIndex> | null = null;
 function loadIndex(): Promise<EngineIndex> {
@@ -83,6 +83,19 @@ async function loadTabs(): Promise<void> {
       if (Number.isFinite(id) && v && Array.isArray(v.detections)) recordsByTab.set(id, v);
     }
   }
+}
+
+async function persistHeaders(): Promise<void> {
+  const obj: Record<string, { url: string; headers: HeaderSignal[]; ts: number }> = {};
+  for (const [tabId, h] of [...headersByTab.entries()].slice(-20)) obj[String(tabId)] = h;
+  await sessionSet(HEADERS_KEY, obj);
+}
+
+async function loadHeaders(tabId: number): Promise<void> {
+  if (headersByTab.has(tabId)) return;
+  const obj = (await sessionGet(HEADERS_KEY)) as Record<string, { url: string; headers: HeaderSignal[]; ts: number }> | undefined;
+  const h = obj?.[String(tabId)];
+  if (h && Array.isArray(h.headers)) headersByTab.set(tabId, h);
 }
 
 async function persistBundles(): Promise<void> {
@@ -208,16 +221,6 @@ async function collectFromTab(tabId: number, manual: boolean): Promise<{ started
   return { started: false };
 }
 
-function scheduleDetect(tabId: number) {
-  const existing = timers.get(tabId);
-  if (existing) clearTimeout(existing);
-  const t = setTimeout(() => {
-    timers.delete(tabId);
-    void runDetect(tabId).catch((e) => console.warn('[keryx] detect failed', e));
-  }, 600);
-  timers.set(tabId, t);
-}
-
 async function runDetect(tabId: number): Promise<TabRecord | null> {
   if (!bundlesByTab.has(tabId)) await loadBundles(); // SW slept between bundle + detect
   const bundle = bundlesByTab.get(tabId);
@@ -225,9 +228,31 @@ async function runDetect(tabId: number): Promise<TabRecord | null> {
   const idx = await loadIndex();
 
   // Merge response headers for this navigation (origin+path must match).
+  // Headers may predate a service-worker sleep, so fall back to session;
+  // if the tab loaded before this worker/listener saw it, HEAD the URL.
+  await loadHeaders(tabId);
   const hdr = headersByTab.get(tabId);
-  const headers: HeaderSignal[] =
+  let headers: HeaderSignal[] =
     hdr && stripUrlSecrets(hdr.url) === bundle.url && Date.now() - hdr.ts < 5 * 60 * 1000 ? hdr.headers : [];
+  if (!headers.length && (await hasHostAccess())) {
+    try {
+      const res = await fetch(bundle.url, { method: 'HEAD', credentials: 'omit', cache: 'no-store' });
+      if (res.ok) {
+        const fetched: HeaderSignal[] = [];
+        res.headers.forEach((value, name) => {
+          if (fetched.length < CAPS.headers) {
+            fetched.push({
+              name: name.toLowerCase().slice(0, 64),
+              value: value.slice(0, CAPS.headerValueChars),
+            });
+          }
+        });
+        headers = fetched;
+      }
+    } catch {
+      /* opaque/blocked host: DOM-only evidence remains */
+    }
+  }
 
   // Cookie NAMES only (SW-side). Values never leave the cookies API result.
   let cookieNames = bundle.cookieNames;
@@ -282,10 +307,6 @@ async function handleBundle(tabId: number, raw: unknown): Promise<boolean> {
     bundlesByTab.set(tabId, bundle);
   }
   void persistBundles().catch(() => undefined);
-  scheduleDetect(tabId);
-  // Run immediately too: a service-worker sleep during the 600ms debounce
-  // would otherwise drop this bundle (in-memory maps only).
-  void runDetect(tabId).catch((e) => console.warn('[keryx] detect failed', e));
   return true;
 }
 
@@ -301,10 +322,8 @@ try {
     headersByTab.delete(tabId);
     bundlesByTab.delete(tabId);
     recordsByTab.delete(tabId);
-    const t = timers.get(tabId);
-    if (t) clearTimeout(t);
-    timers.delete(tabId);
     void persistTabs();
+    void persistHeaders();
   });
 } catch (e) {
   console.warn('[keryx] tabs listeners unavailable', e);
@@ -321,6 +340,7 @@ try {
       }))
       .slice(0, CAPS.headers);
     headersByTab.set(details.tabId, { url: String(details.url ?? ''), headers, ts: Date.now() });
+    void persistHeaders();
   };
   try {
     ext.webRequest.onHeadersReceived.addListener(
@@ -344,12 +364,15 @@ ext.runtime.onMessage.addListener((msg: any, sender: any, sendResponse: any) => 
       }
       switch (msg?.type) {
         case MSG.bundle: {
-          const tabId = sender?.tab?.id;
+          // Content scripts carry sender.tab; the popup passes tabId explicitly.
+          const tabId = sender?.tab?.id ?? Number(msg.tabId);
           if (!(tabId > 0)) {
             sendResponse({ ok: false, error: 'no tab' });
             return;
           }
-          sendResponse({ ok: await handleBundle(tabId, msg.bundle) });
+          const ok = await handleBundle(tabId, msg.bundle);
+          const record = ok ? await runDetect(tabId) : null;
+          sendResponse({ ok, record });
           return;
         }
         case MSG.getTab: {
