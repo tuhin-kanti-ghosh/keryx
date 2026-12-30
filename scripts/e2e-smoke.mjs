@@ -96,6 +96,7 @@ try {
     if (text.includes('WordPress') && text.includes('6.8.1')) break;
     await new Promise((r) => setTimeout(r, 500));
   }
+  await popup.screenshot({ path: process.env.POPUP_SHOT ?? '/tmp/opencode/keryx-popup.png' }).catch(() => undefined);
   console.log('--- popup list ---');
   console.log(text || '(empty)');
   const checks = [
