@@ -1,6 +1,6 @@
 // Detection engine: compile fingerprints -> index -> score bundles.
-// Scoring (see PLAN §6.1): unique pattern confidences sum; emit at >= 100.
-// MAIN-probe globals are capped per-rule in authored data and labeled in evidence.
+// Scoring (see PLAN §6.1): unique pattern confidences sum; emit at >= 90.
+// MAIN-probe globals are capped at 70 total per technology and cannot emit alone.
 import type {
   Detection,
   DetectResult,
@@ -12,7 +12,8 @@ import type {
 } from './types.js';
 import { truncateEvidence } from '../shared/sanitize.js';
 
-const EMIT_THRESHOLD = 100;
+const EMIT_THRESHOLD = 90;
+const GLOBAL_CONFIDENCE_CAP = 70;
 const VERSION_RE = /^[0-9]+(?:\.[0-9A-Za-z-]+)*$/;
 
 interface Compiled<T> {
@@ -123,6 +124,8 @@ export function compileFingerprints(defs: FingerprintDef[]): EngineIndex {
 interface Candidate {
   def: FingerprintDef;
   raw: number;
+  globalRaw: number;
+  hasNonGlobal: boolean;
   evidence: EvidenceItem[];
   seen: Set<string>;
   version?: { value: string; score: number };
@@ -158,7 +161,7 @@ export function detect(bundle: SignalBundle, idx: EngineIndex): DetectResult {
     if (!def) return null;
     let c = candidates.get(techId);
     if (!c) {
-      c = { def, raw: 0, evidence: [], seen: new Set() };
+      c = { def, raw: 0, globalRaw: 0, hasNonGlobal: false, evidence: [], seen: new Set() };
       candidates.set(techId, c);
     }
     return c;
@@ -174,7 +177,14 @@ export function detect(bundle: SignalBundle, idx: EngineIndex): DetectResult {
     const c = get(techId);
     if (!c || c.seen.has(key)) return;
     c.seen.add(key);
-    c.raw += confidence;
+    if (evidence.signal === 'js-global') {
+      const contribution = Math.max(0, Math.min(confidence, GLOBAL_CONFIDENCE_CAP - c.globalRaw));
+      c.globalRaw += contribution;
+      c.raw += contribution;
+    } else {
+      c.hasNonGlobal = true;
+      c.raw += confidence;
+    }
     c.evidence.push({
       ...evidence,
       detail: truncateEvidence(evidence.detail),
@@ -281,8 +291,13 @@ export function detect(bundle: SignalBundle, idx: EngineIndex): DetectResult {
   const suppressed: Suppressed[] = [];
   const emitted = new Map<string, Candidate>();
   for (const c of candidates.values()) {
-    if (c.raw >= EMIT_THRESHOLD) emitted.set(c.def.id, c);
-    else suppressed.push({ techId: c.def.id, reason: `score ${c.raw} < ${EMIT_THRESHOLD}` });
+    if (!c.hasNonGlobal) {
+      suppressed.push({ techId: c.def.id, reason: 'globals alone cannot emit' });
+    } else if (c.raw >= EMIT_THRESHOLD) {
+      emitted.set(c.def.id, c);
+    } else {
+      suppressed.push({ techId: c.def.id, reason: `score ${c.raw} < ${EMIT_THRESHOLD}` });
+    }
   }
 
   // Excludes: higher raw wins; deterministic tie-break by techId.

@@ -9,8 +9,9 @@ post-MVP local-import tool design.
 
 1. Add an entry with stable `id` (slug, never renamed), `name`, `categories`.
 2. Rules must be evidence-based and host/path-constrained when generic.
-   Confidence ≥100 must be reachable only via strong corroboration, except
-   genuinely unambiguous signals (exact generator meta, vendor CDN host…).
+   The engine emits at total ≥90; a single 90+ signal must be unambiguous
+   (exact generator meta, vendor CDN host…). JavaScript globals contribute
+   at most 70 total and never emit alone.
 3. Set `provenance.sources` to public docs/pages the rule was authored from.
 4. Add a fixture in `tests/fixtures/<id>/` (positive + `negative` case)
    and run `npm run validate && npm run evaluate && npm test`.
@@ -19,4 +20,4 @@ post-MVP local-import tool design.
 
 Categories (slugs): `cms`, `ecommerce`, `js-frameworks`, `js-libraries`,
 `web-servers`, `backend`, `cdn`, `analytics`, `hosting`, `css-frameworks`,
-`tag-managers`, `payments`.
+`tag-managers`, `payments`, `video`.

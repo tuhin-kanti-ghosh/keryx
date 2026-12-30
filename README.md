@@ -94,7 +94,7 @@ Keryx requests the smallest set it can work with.
 ## Detection model
 
 - **Signals:** response headers, HTML meta tags, script and stylesheet URLs, DOM selectors, cookie names, page URL patterns, and JavaScript globals reported by a page-context probe.
-- **Scoring:** pattern confidences must sum to at least 100 before a technology is emitted.
+- **Scoring:** pattern confidences must sum to at least 90 before a technology is emitted. JavaScript globals contribute at most 70 total and never emit a technology alone.
 - **Inference:** implied technologies are labelled *inferred*; versions are never invented.
 - **Constraints:** `requires` and `excludes` rules suppress false positives.
 - **Page-reported signals:** JavaScript globals are claimed by the page and can be spoofed, so they are confidence-capped and clearly labelled.
@@ -111,7 +111,7 @@ Keryx is an MVP, not a commercial scanner.
 - Results for single-page apps refresh after debounced re-scans rather than instantly.
 - JavaScript-global evidence is reported by the page itself and can be spoofed.
 - Firefox support is implemented but verified less thoroughly than Chromium. In the current build, background API calls use a Chromium-style callback wrapper; if detection fails in Firefox, check `src/shared/browser.ts`.
-- Automatic detection state is kept in memory by the background service worker, so frequent worker restarts can drop auto-detect results.
+- Auto-detect tab records and captured headers live in extension session storage (with a local-storage fallback), so they survive service-worker sleeps but clear when the browser session ends.
 
 ## Development
 

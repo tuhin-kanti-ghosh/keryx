@@ -387,7 +387,7 @@ Rules:
 - Each matched pattern contributes its `confidence`, with diminishing
   returns within the same signal type (two header hits from one server
   header family ≠ two independent signals).
-- **Emit threshold: total ≥ 100.** Single-pattern 100 = strong signal
+- **Emit threshold: total ≥ 90.** Single-pattern 90+ = strong signal
   (exact generator meta, exact cookie name + value shape, vendor CDN host).
   Weak patterns (25–60) require corroboration from a *different* signal type.
 - `excludes` = hard veto. `requires` unmet = suppress. `negative` patterns

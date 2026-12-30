@@ -59,6 +59,27 @@ const defs: FingerprintDef[] = [
     rules: { scriptSrc: [{ pattern: '/shop.js', confidence: 100 }] },
     requires: ['cms-x'],
   },
+  {
+    id: 'single90',
+    name: 'Single 90',
+    categories: ['hosting'],
+    rules: { headers: [{ name: 'x-single90', pattern: '.+', confidence: 90 }] },
+  },
+  {
+    id: 'global-only',
+    name: 'Global Only',
+    categories: ['analytics'],
+    rules: { globals: [{ name: 'globalOnly', confidence: 100 }] },
+  },
+  {
+    id: 'global-capped',
+    name: 'Global Capped',
+    categories: ['js-frameworks'],
+    rules: {
+      globals: [{ name: 'capGlobal', confidence: 90 }],
+      scriptSrc: [{ pattern: '/cap\\.js', confidence: 20 }],
+    },
+  },
 ];
 
 const idx = compileFingerprints(defs);
@@ -100,8 +121,34 @@ describe('scoring', () => {
       bundle({ scriptUrls: ['https://cdn.example.com/cmsx-static/a.js', 'https://cdn.example.com/cmsx-static/b.js'] }),
       idx,
     );
-    // 60 alone < 100 -> suppressed, not emitted twice-counted
+    // 60 alone < 90 -> suppressed, not emitted twice-counted
     expect(detections.map((d) => d.techId)).not.toContain('cms-x');
+  });
+
+  it('emits a strong single signal at the 90 threshold', () => {
+    const { detections } = detect(bundle({ headers: [{ name: 'x-single90', value: 'yes' }] }), idx);
+    expect(detections.map((d) => d.techId)).toContain('single90');
+  });
+
+  it('never emits a technology from globals alone', () => {
+    const { detections, suppressed } = detect(
+      bundle({ globals: [{ name: 'globalOnly', type: 'object' }] }),
+      idx,
+    );
+    expect(detections.map((d) => d.techId)).not.toContain('global-only');
+    expect(suppressed).toContainEqual({ techId: 'global-only', reason: 'globals alone cannot emit' });
+  });
+
+  it('caps global contribution at 70 total per technology', () => {
+    const { detections } = detect(
+      bundle({
+        globals: [{ name: 'capGlobal', type: 'object' }],
+        scriptUrls: ['https://example.com/cap.js'],
+      }),
+      idx,
+    );
+    const capped = detections.find((d) => d.techId === 'global-capped');
+    expect(capped?.confidence).toBe(90); // 70 global cap + 20 script, not 110
   });
 
   it('excludes: winner suppresses loser deterministically', () => {

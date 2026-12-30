@@ -748,11 +748,38 @@
     "categories": ["hosting"],
     "website": "https://pages.github.com",
     "rules": {
+      "pageUrl": [
+        { "pattern": "^https?://", "hostSuffixes": ["github.io"], "confidence": 100 }
+      ],
       "headers": [
-        { "name": "server", "pattern": "^GitHub\\.com$", "confidence": 90 }
+        { "name": "server", "pattern": "^GitHub\\.com$", "confidence": 60 }
       ]
     },
-    "provenance": { "author": "keryx contributors", "license": "MIT", "sources": ["https://docs.github.com/en/pages"], "notes": "GitHub Pages identifies as Server: GitHub.com." }
+    "provenance": { "author": "keryx contributors", "license": "MIT", "sources": ["https://docs.github.com/en/pages"], "notes": "Pages sites are served from *.github.io. Server: GitHub.com is shared with github.com itself, so it only corroborates." }
+  },
+  {
+    "id": "github",
+    "name": "GitHub",
+    "categories": ["hosting"],
+    "website": "https://github.com",
+    "rules": {
+      "pageUrl": [
+        { "pattern": "^https?://", "hostSuffixes": ["github.com"], "confidence": 100 }
+      ]
+    },
+    "provenance": { "author": "keryx contributors", "license": "MIT", "sources": ["https://docs.github.com/en"], "notes": "Visiting github.com identifies the site; Server: github.com alone is not used to avoid confusing it with GitHub Pages." }
+  },
+  {
+    "id": "youtube",
+    "name": "YouTube",
+    "categories": ["video"],
+    "website": "https://www.youtube.com",
+    "rules": {
+      "pageUrl": [
+        { "pattern": "^https?://", "hostSuffixes": ["youtube.com"], "confidence": 100 }
+      ]
+    },
+    "provenance": { "author": "keryx contributors", "license": "MIT", "sources": ["https://www.youtube.com/"], "notes": "Visiting youtube.com or its subdomains identifies the site." }
   },
   {
     "id": "stripe",
