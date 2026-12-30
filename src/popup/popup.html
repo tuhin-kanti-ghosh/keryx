@@ -7,22 +7,25 @@
   </head>
   <body>
     <header>
-      <strong>Keryx</strong>
-      <span class="sub">technology detector</span>
+      <img class="logo" src="icons/icon-48.png" alt="" width="26" height="26" />
+      <div class="titles">
+        <strong>Keryx</strong>
+        <span class="sub">Technology Detector</span>
+      </div>
     </header>
     <div id="status" class="status">Loading…</div>
-    <div class="row">
-      <button id="detect" type="button">Detect this page</button>
-      <button id="enable-auto" type="button">Enable auto-detect</button>
+    <div class="actions">
+      <button id="detect" type="button">Detect This Page</button>
+      <button id="enable-auto" type="button">Enable Auto-Detect</button>
     </div>
     <div id="partial" class="partial" hidden>
       Partial evidence — enable auto-detect for headers &amp; cookies.
     </div>
     <ul id="list" class="list"></ul>
-    <div class="row footer">
+    <footer>
       <button id="export" type="button" disabled>Export JSON</button>
-      <button id="clear" type="button" disabled>Clear history</button>
-    </div>
+      <button id="clear" type="button" disabled>Clear History</button>
+    </footer>
     <script type="module" src="popup.js"></script>
   </body>
 </html>
