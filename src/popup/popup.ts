@@ -1,5 +1,8 @@
+import { compileFingerprints, detect, type EngineIndex } from '../engine/engine.js';
+import type { FingerprintDef, SignalBundle } from '../engine/types.js';
 import { MSG, type TabRecord } from '../shared/messages.js';
 import { ext, extCall } from '../shared/browser.js';
+import { sanitizeBundle, stripUrlSecrets } from '../shared/sanitize.js';
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const statusEl = $('status');
@@ -10,28 +13,67 @@ const enableBtn = $('enable-auto') as HTMLButtonElement;
 const exportBtn = $('export') as HTMLButtonElement;
 const clearBtn = $('clear') as HTMLButtonElement;
 
-let activeTabId: number | null = null;
-let current: TabRecord | null = null;
+const RECORDS_KEY = 'keryx:records:v1';
 
-async function activeTab(): Promise<number | null> {
+let activeTabId: number | null = null;
+let activeUrl = '';
+let current: TabRecord | null = null;
+let indexPromise: Promise<EngineIndex> | null = null;
+
+function loadIndex(): Promise<EngineIndex> {
+  if (!indexPromise) {
+    indexPromise = (async () => {
+      const res = await fetch(ext.runtime.getURL('fingerprints.json'));
+      if (!res.ok) throw new Error(`fingerprints.json HTTP ${res.status}`);
+      return compileFingerprints((await res.json()) as FingerprintDef[]);
+    })();
+    indexPromise.catch(() => { indexPromise = null; });
+  }
+  return indexPromise;
+}
+
+async function activeTab(): Promise<{ id: number; url: string } | null> {
   try {
     const tabs = await extCall<any[]>('tabs.query', { active: true, currentWindow: true });
-    const url: string = tabs?.[0]?.url ?? '';
-    if (tabs?.[0]?.id && /^https?:\/\//i.test(url)) return tabs[0].id;
-    // Fallback: popup UI opened in its own tab (dev/e2e) — pick the most
-    // recently used http(s) tab in this window instead of the active one.
+    const t = tabs?.[0];
+    if (t?.id && /^https?:\/\//i.test(t.url ?? '')) return { id: t.id, url: t.url };
     const all = await extCall<any[]>('tabs.query', { currentWindow: true });
     const candidates = (all ?? [])
-      .filter((t) => t?.id && /^https?:\/\//i.test(t.url ?? ''))
+      .filter((x) => x?.id && /^https?:\/\//i.test(x.url ?? ''))
       .sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0));
-    if (candidates[0]?.id) return candidates[0].id;
+    if (candidates[0]?.id) return { id: candidates[0].id, url: candidates[0].url };
   } catch {
     /* tabs API unavailable */
   }
   return null;
 }
 
-async function getRecord(tabId: number): Promise<TabRecord | null> {
+async function readLocalRecords(): Promise<Record<string, TabRecord>> {
+  try {
+    const r = await extCall<any>('storage.local.get', RECORDS_KEY);
+    const v = r?.[RECORDS_KEY];
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveLocalRecord(rec: TabRecord): Promise<void> {
+  try {
+    const all = await readLocalRecords();
+    all[stripUrlSecrets(rec.url)] = rec;
+    const keys = Object.keys(all);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 50))) delete all[k];
+    await extCall('storage.local.set', { [RECORDS_KEY]: all });
+  } catch {
+    /* storage unavailable: detection still shown */
+  }
+}
+
+async function getRecord(tabId: number, url: string): Promise<TabRecord | null> {
+  const key = stripUrlSecrets(url);
+  const local = (await readLocalRecords())[key];
+  if (local) return local;
   try {
     const res = await extCall<any>('runtime.sendMessage', { type: MSG.getTab, tabId });
     return res?.record ?? null;
@@ -105,36 +147,69 @@ function render(rec: TabRecord | null) {
   }
 }
 
-async function pollForRecord(tabId: number, previousAt: string | null, tries = 14) {
-  for (let i = 0; i < tries; i++) {
-    const rec = await getRecord(tabId);
-    // Any record renders — including an empty-detection one (render shows
-    // the "No technologies detected" state). Previously a stale empty
-    // record was ignored and the popup hung on "Detecting…".
-    if (rec && (rec.detectedAt !== previousAt || rec.detections.length || i === tries - 1)) {
-      render(rec);
-      return rec;
-    }
-    await new Promise((r) => setTimeout(r, 450));
+// Popup-self-sufficient detect: inject/collect from the popup context
+// (a real action-popup click grants activeTab here too), run the engine
+// locally, store by URL. The background SW is only an enhancer (headers
+// merge via its own record, picked up on a short follow-up poll) — the
+// popup never hard-depends on it.
+async function detectLocally(tabId: number): Promise<TabRecord> {
+  let bundle: SignalBundle | null = null;
+  try {
+    const res = await extCall<any>('tabs.sendMessage', tabId, { type: MSG.collectRequest });
+    bundle = sanitizeBundle(res?.bundle);
+  } catch {
+    /* not injected yet */
   }
-  statusEl.textContent = 'Detection timed out — restricted page or permission denied.';
-  return null;
+  if (!bundle) {
+    await extCall('scripting.executeScript', { target: { tabId }, files: ['content.js'] });
+    const res = await extCall<any>('tabs.sendMessage', tabId, { type: MSG.collectRequest });
+    bundle = sanitizeBundle(res?.bundle);
+  }
+  if (!bundle) throw new Error('no signal bundle returned by content script');
+  const idx = await loadIndex();
+  const { detections, suppressed } = detect(bundle, idx);
+  const rec: TabRecord = {
+    tabId,
+    url: bundle.url,
+    detectedAt: new Date().toISOString(),
+    partial: bundle.partial,
+    detections,
+    suppressed,
+  };
+  await saveLocalRecord(rec);
+  // Fire-and-forget: background merges headers/cookies and may produce a
+  // richer record; popup polls briefly and upgrades if it appears.
+  void extCall('runtime.sendMessage', { type: MSG.bundle, bundle }).catch(() => undefined);
+  return rec;
+}
+
+async function pollForBackgroundRecord(tabId: number, afterAt: string, tries = 4) {
+  for (let i = 0; i < tries; i++) {
+    await new Promise((r) => setTimeout(r, 400));
+    try {
+      const res = await extCall<any>('runtime.sendMessage', { type: MSG.getTab, tabId });
+      const rec = res?.record as TabRecord | undefined;
+      if (rec && rec.detectedAt > afterAt && rec.detections.length >= (current?.detections.length ?? 0)) {
+        await saveLocalRecord(rec);
+        render(rec);
+        return;
+      }
+    } catch {
+      return;
+    }
+  }
 }
 
 detectBtn.addEventListener('click', async () => {
   if (!activeTabId) return;
   detectBtn.disabled = true;
   statusEl.textContent = 'Detecting…';
-  const prevAt = current?.detectedAt ?? null;
   try {
-    const res = await extCall<any>('runtime.sendMessage', { type: MSG.detectTab, tabId: activeTabId });
-    if (res?.error) {
-      statusEl.textContent = `Could not detect on this page: ${res.error}`;
-      return;
-    }
-    await pollForRecord(activeTabId, prevAt);
+    const rec = await detectLocally(activeTabId);
+    render(rec);
+    void pollForBackgroundRecord(activeTabId, rec.detectedAt);
   } catch (e) {
-    statusEl.textContent = `Could not detect: ${e instanceof Error ? e.message : String(e)}`;
+    statusEl.textContent = `Could not detect on this page: ${e instanceof Error ? e.message : String(e)}`;
   } finally {
     detectBtn.disabled = false;
   }
@@ -180,6 +255,13 @@ exportBtn.addEventListener('click', async () => {
 
 clearBtn.addEventListener('click', async () => {
   try {
+    const all = await readLocalRecords();
+    delete all[stripUrlSecrets(activeUrl)];
+    await extCall('storage.local.set', { [RECORDS_KEY]: all });
+  } catch {
+    /* ignore */
+  }
+  try {
     await extCall('runtime.sendMessage', { type: MSG.clearHistory });
   } catch {
     /* storage may be cleared anyway on next load */
@@ -188,19 +270,21 @@ clearBtn.addEventListener('click', async () => {
 });
 
 void (async () => {
-  activeTabId = await activeTab();
-  if (!activeTabId) {
+  const tab = await activeTab();
+  if (!tab) {
     statusEl.textContent = 'Open a http(s) page to use Keryx.';
     detectBtn.disabled = true;
     enableBtn.disabled = true;
     return;
   }
+  activeTabId = tab.id;
+  activeUrl = tab.url;
   try {
     const hasHost = await extCall<boolean>('permissions.contains', { origins: ['*://*/*'] });
     enableBtn.hidden = !!hasHost;
   } catch {
     enableBtn.hidden = false;
   }
-  render(await getRecord(activeTabId));
+  render(await getRecord(activeTabId, activeUrl));
   void ext;
 })();
