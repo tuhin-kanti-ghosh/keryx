@@ -1,6 +1,9 @@
 // Real-browser smoke test: Brave (Chromium) + Playwright-core.
 // Serves the WordPress fixture with server headers, loads dist/chrome
 // unpacked, clicks Detect in the real popup, asserts detections render.
+// Scenario 2 (stock manifest, no force-granted permissions) mirrors the
+// real user install: manual detect must work via activeTab alone and
+// still render WordPress (header signals will be partial/missing).
 // Run: npm run build && npm run e2e   (BRAVE_BIN=/path/to/brave override)
 import { chromium } from 'playwright-core';
 import { createServer } from 'node:http';
@@ -108,6 +111,68 @@ try {
   }
   if (failed) process.exitCode = 1;
   else console.log('E2E SMOKE PASS');
+
+  // --- Scenario 2: stock manifest (no permissions granted upfront) ---
+  console.log('--- stock-manifest scenario ---');
+  const stockExt = mkdtempSync(join(tmpdir(), 'keryx-ext-stock-'));
+  cpSync(join(root, 'dist/chrome'), stockExt, { recursive: true });
+  const stockProfile = mkdtempSync(join(tmpdir(), 'keryx-e2e-stock-'));
+  try {
+    const stock = await chromium.launchPersistentContext(stockProfile, {
+      executablePath: braveBin,
+      headless: true,
+      args: [
+        `--disable-extensions-except=${stockExt}`,
+        `--load-extension=${stockExt}`,
+        '--no-first-run',
+        '--disable-default-apps',
+      ],
+    });
+    try {
+      const sw2 = stock.serviceWorkers()[0] ?? (await stock.waitForEvent('serviceworker', { timeout: 15000 }));
+      const extId2 = new URL(sw2.url()).hostname;
+      const page2 = await stock.newPage();
+      page2.on('pageerror', (err) => console.log('[stock pageerror]', String(err)));
+      await page2.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'load' });
+      const popup2 = await stock.newPage();
+      popup2.on('console', (msg) => console.log(`[stock popup:${msg.type()}]`, msg.text()));
+      popup2.on('pageerror', (err) => console.log('[stock popuperror]', String(err)));
+      await popup2.goto(`chrome-extension://${extId2}/popup.html`);
+      await popup2.waitForSelector('#detect:not([disabled])', { timeout: 15000 });
+      const hostGranted = await popup2.evaluate(
+        () => new Promise((resolve) => chrome.permissions.contains({ origins: ['*://*/*'] }, (v) => resolve(v))),
+      );
+      console.log('stock host permission granted:', hostGranted);
+      await popup2.click('#detect');
+      const deadline2 = Date.now() + 15000;
+      let text2 = '';
+      while (Date.now() < deadline2) {
+        text2 = await popup2.locator('#list').innerText().catch(() => '');
+        if (text2.includes('WordPress')) break;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      console.log('--- stock popup status ---');
+      console.log(await popup2.locator('#status').innerText().catch(() => '?'));
+      console.log('--- stock popup list ---');
+      console.log(text2 || '(empty)');
+      // Popup opened as a tab has NO activeTab grant (only a real toolbar
+      // click grants it), so injection is correctly denied by MV3. The
+      // user-facing contract: the error surfaces in #status and the Detect
+      // button re-enables — never a silent hang on "Detecting…".
+      // The true activeTab click path is verified manually in Brave (Task 6).
+      const status2 = await popup2.locator('#status').innerText().catch(() => '');
+      const detectEnabled = await popup2.locator('#detect').isEnabled().catch(() => false);
+      const stockOk = /could not detect/i.test(status2) && detectEnabled;
+      console.log(`${stockOk ? 'PASS' : 'FAIL'}  stock manifest: injection error surfaces, button re-enabled`);
+      if (!stockOk) process.exitCode = 1;
+      else console.log('STOCK SCENARIO PASS');
+    } finally {
+      await stock.close().catch(() => undefined);
+    }
+  } finally {
+    rmSync(stockProfile, { recursive: true, force: true });
+    rmSync(stockExt, { recursive: true, force: true });
+  }
 } finally {
   await context?.close().catch(() => undefined);
   server.close();

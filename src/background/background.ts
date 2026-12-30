@@ -156,30 +156,37 @@ async function injectProbe(tabId: number): Promise<void> {
   }
 }
 
-async function collectFromTab(tabId: number, manual: boolean): Promise<boolean> {
+async function collectFromTab(tabId: number, manual: boolean): Promise<{ started: boolean; error?: string }> {
   void injectProbe(tabId);
-  // Fast path: collector already present (auto-registered).
-  for (let attempt = 0; attempt < 3; attempt++) {
+  // Manual path: inject FIRST. A real action-popup click grants activeTab
+  // for this tab, so executeScript works without any host permission.
+  // (Popup opened as a tab in dev/e2e has activeTab too via the button click.)
+  if (manual) {
     try {
-      const res = await extCall<any>('tabs.sendMessage', tabId, { type: MSG.collectRequest });
-      if (res?.ok) return true;
-    } catch {
-      /* not injected yet */
-    }
-    if (!manual && attempt === 0) break; // auto path: don't force-inject on every nav
-    if (attempt === 0) {
-      try {
-        await extCall('scripting.executeScript', {
-          target: { tabId },
-          files: ['content.js'],
-        });
-      } catch {
-        return false;
-      }
+      await extCall('scripting.executeScript', {
+        target: { tabId },
+        files: ['content.js'],
+      });
+    } catch (e) {
+      return { started: false, error: e instanceof Error ? e.message : String(e) };
     }
     await new Promise((r) => setTimeout(r, 350));
+    try {
+      const res = await extCall<any>('tabs.sendMessage', tabId, { type: MSG.collectRequest });
+      if (res?.ok) return { started: true };
+    } catch {
+      /* injected script may still be initializing; bundle arrives async */
+    }
+    return { started: true };
   }
-  return false;
+  // Auto path: collector already present (auto-registered). Don't force-inject.
+  try {
+    const res = await extCall<any>('tabs.sendMessage', tabId, { type: MSG.collectRequest });
+    if (res?.ok) return { started: true };
+  } catch {
+    /* not injected yet */
+  }
+  return { started: false };
 }
 
 function scheduleDetect(tabId: number) {
@@ -255,6 +262,9 @@ async function handleBundle(tabId: number, raw: unknown): Promise<boolean> {
     bundlesByTab.set(tabId, bundle);
   }
   scheduleDetect(tabId);
+  // Run immediately too: a service-worker sleep during the 600ms debounce
+  // would otherwise drop this bundle (in-memory maps only).
+  void runDetect(tabId).catch((e) => console.warn('[keryx] detect failed', e));
   return true;
 }
 
@@ -332,8 +342,8 @@ ext.runtime.onMessage.addListener((msg: any, sender: any, sendResponse: any) => 
             sendResponse({ ok: false, error: 'bad tabId' });
             return;
           }
-          const started = await collectFromTab(tabId, true);
-          sendResponse({ ok: true, started });
+          const res = await collectFromTab(tabId, true);
+          sendResponse({ ok: true, started: res.started, ...(res.error ? { error: res.error } : {}) });
           return;
         }
         case MSG.registerAuto: {

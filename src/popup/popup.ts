@@ -105,10 +105,13 @@ function render(rec: TabRecord | null) {
   }
 }
 
-async function pollForRecord(tabId: number, previousAt: string | null, tries = 10) {
+async function pollForRecord(tabId: number, previousAt: string | null, tries = 14) {
   for (let i = 0; i < tries; i++) {
     const rec = await getRecord(tabId);
-    if (rec && (rec.detectedAt !== previousAt || rec.detections.length)) {
+    // Any record renders — including an empty-detection one (render shows
+    // the "No technologies detected" state). Previously a stale empty
+    // record was ignored and the popup hung on "Detecting…".
+    if (rec && (rec.detectedAt !== previousAt || rec.detections.length || i === tries - 1)) {
       render(rec);
       return rec;
     }
@@ -124,12 +127,17 @@ detectBtn.addEventListener('click', async () => {
   statusEl.textContent = 'Detecting…';
   const prevAt = current?.detectedAt ?? null;
   try {
-    await extCall('runtime.sendMessage', { type: MSG.detectTab, tabId: activeTabId });
-  } catch {
-    /* poll anyway: bundle may still arrive */
+    const res = await extCall<any>('runtime.sendMessage', { type: MSG.detectTab, tabId: activeTabId });
+    if (res?.error) {
+      statusEl.textContent = `Could not detect on this page: ${res.error}`;
+      return;
+    }
+    await pollForRecord(activeTabId, prevAt);
+  } catch (e) {
+    statusEl.textContent = `Could not detect: ${e instanceof Error ? e.message : String(e)}`;
+  } finally {
+    detectBtn.disabled = false;
   }
-  await pollForRecord(activeTabId, prevAt);
-  detectBtn.disabled = false;
 });
 
 enableBtn.addEventListener('click', async () => {
@@ -184,6 +192,7 @@ void (async () => {
   if (!activeTabId) {
     statusEl.textContent = 'Open a http(s) page to use Keryx.';
     detectBtn.disabled = true;
+    enableBtn.disabled = true;
     return;
   }
   try {
