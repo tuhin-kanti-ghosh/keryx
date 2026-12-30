@@ -62,6 +62,7 @@ for (const browser of wanted) {
   for (const e of entries) cpSync(join(bundleDir, e.outfile), join(out, e.outfile));
   cpSync(join(root, 'src/popup/popup.html'), join(out, 'popup.html'));
   cpSync(join(root, 'src/popup/popup.css'), join(out, 'popup.css'));
+  cpSync(join(root, 'src/icons'), join(out, 'icons'), { recursive: true });
   cpSync(join(root, 'fingerprints/technologies.json'), join(out, 'fingerprints.json'));
   const manifest = readFileSync(join(root, `src/manifests/${browser}.json`), 'utf8');
   JSON.parse(manifest); // fail build on invalid manifest JSON
