@@ -20,6 +20,7 @@ export const CAPS = {
 export const STORAGE_KEYS = {
   history: 'keryx:history:v1',
   tabs: 'keryx:tabs:v1',
+  bundles: 'keryx:bundles:v1',
 } as const;
 
 export const AUTO_SCRIPT_ID = 'keryx-auto';

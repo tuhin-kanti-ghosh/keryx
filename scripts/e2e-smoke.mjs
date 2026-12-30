@@ -109,6 +109,18 @@ try {
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`);
     if (!ok) failed = true;
   }
+  // Bundle persistence: background must mirror bundles to session storage
+  // so a service-worker sleep cannot drop a pending detection (Task 3).
+  const persisted = await popup.evaluate(
+    () =>
+      new Promise((resolve) =>
+        chrome.storage.session.get('keryx:bundles:v1', (r) => resolve(r?.['keryx:bundles:v1'] ?? null)),
+      ),
+  ).catch(() => null);
+  const persistOk = !!persisted && Object.keys(persisted).length > 0;
+  console.log(`${persistOk ? 'PASS' : 'FAIL'}  bundles persisted to session storage`);
+  if (!persistOk) failed = true;
+
   if (failed) process.exitCode = 1;
   else console.log('E2E SMOKE PASS');
 

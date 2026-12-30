@@ -85,6 +85,25 @@ async function loadTabs(): Promise<void> {
   }
 }
 
+async function persistBundles(): Promise<void> {
+  const obj: Record<string, SignalBundle> = {};
+  for (const [tabId, bundle] of [...bundlesByTab.entries()].slice(-CAPS.tabRecords)) {
+    obj[String(tabId)] = bundle;
+  }
+  await sessionSet(STORAGE_KEYS.bundles, obj);
+}
+
+async function loadBundles(): Promise<void> {
+  if (bundlesByTab.size) return;
+  const obj = (await sessionGet(STORAGE_KEYS.bundles)) as Record<string, SignalBundle> | undefined;
+  if (obj && typeof obj === 'object') {
+    for (const [k, v] of Object.entries(obj)) {
+      const id = Number(k);
+      if (Number.isFinite(id) && v && typeof v === 'object') bundlesByTab.set(id, v as SignalBundle);
+    }
+  }
+}
+
 async function appendHistory(rec: TabRecord) {
   const existing = ((await storageGet('local', STORAGE_KEYS.history)) as HistoryRecord[] | undefined) ?? [];
   const filtered = existing.filter((h) => h.url !== rec.url);
@@ -200,6 +219,7 @@ function scheduleDetect(tabId: number) {
 }
 
 async function runDetect(tabId: number): Promise<TabRecord | null> {
+  if (!bundlesByTab.has(tabId)) await loadBundles(); // SW slept between bundle + detect
   const bundle = bundlesByTab.get(tabId);
   if (!bundle) return null;
   const idx = await loadIndex();
@@ -261,6 +281,7 @@ async function handleBundle(tabId: number, raw: unknown): Promise<boolean> {
   } else {
     bundlesByTab.set(tabId, bundle);
   }
+  void persistBundles().catch(() => undefined);
   scheduleDetect(tabId);
   // Run immediately too: a service-worker sleep during the 600ms debounce
   // would otherwise drop this bundle (in-memory maps only).
@@ -353,6 +374,7 @@ ext.runtime.onMessage.addListener((msg: any, sender: any, sendResponse: any) => 
         case MSG.clearHistory: {
           recordsByTab.clear();
           bundlesByTab.clear();
+          await sessionSet(STORAGE_KEYS.bundles, {});
           await sessionSet(STORAGE_KEYS.tabs, {});
           await storageSet('local', STORAGE_KEYS.history, []);
           sendResponse({ ok: true });
@@ -383,3 +405,4 @@ ext.runtime.onStartup?.addListener(() => {
 // Wake-time housekeeping (also re-registers auto script if permission kept).
 void ensureAutoRegistration().catch(() => undefined);
 void loadTabs().catch(() => undefined);
+void loadBundles().catch(() => undefined);
